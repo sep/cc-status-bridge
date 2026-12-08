@@ -32,6 +32,20 @@ if (args.Length > 0)
         case "--version":
         case "-v":
             return Installer.PrintVersion();
+        case "gen-bundle":
+            // Undocumented dev/test harness for the remote-setup wizard's
+            // bundle generator: gen-bundle <name> <broker-host> [port].
+            // Emits the same instance layout as tools/broker/gen.sh, so
+            // its smoke.sh runs against the result unchanged.
+            if (args.Length < 3) { Console.Error.WriteLine("usage: gen-bundle <name> <broker-host> [port]"); return 2; }
+            var gb = ClaudeStatusBridge.RemoteSetup.BrokerBundle.Generate(
+                args[1], args[2],
+                args.Length > 3 && int.TryParse(args[3], out var gp) ? gp : 8883,
+                deviceId: args[1],
+                bridgeId: ClaudeStatusBridge.RemoteSetup.BrokerBundle.Slug(Environment.MachineName),
+                wifiSsid: "", wifiPsk: "");
+            Console.WriteLine(gb.Dir);
+            return 0;
         case "help":
         case "--help":
         case "-h":
@@ -46,8 +60,11 @@ if (args.Length > 0)
 //
 // We still take a single-instance lock so two stray bridges can't multiplex
 // to the same serial port if (e.g.) the scheduled task fires twice.
-using var singleInstance = SingleInstance.TryAcquire();
-if (singleInstance is null)
+// --screenshot (dev harness: render the settings window to a PNG and exit)
+// skips the lock — it opens no serial port and must work while a real
+// bridge is running.
+using var singleInstance = args.Contains("--screenshot") ? null : SingleInstance.TryAcquire();
+if (singleInstance is null && !args.Contains("--screenshot"))
 {
     // Another instance is already running. Quietly exit; if a user
     // double-launched the EXE, the tray icon is still there from the
@@ -95,7 +112,8 @@ static void PrintHelp()
         "  Linux:   systemd --user unit under ~/.config/systemd/user/\n" +
         "\n" +
         "Configuration sources (later sources override earlier):\n" +
-        "  1. appsettings.json (next to the binary, or in the cwd)\n" +
+        "  1. ~/.llm-status-bridge/appsettings.json (a legacy file next to\n" +
+        "     the binary is migrated there on first run)\n" +
         "  2. Environment variables prefixed CSB_ (e.g. CSB_BRIDGE__COMPORT=COM5)\n" +
         "  3. Command-line arguments to the tray launch\n" +
         "\n" +

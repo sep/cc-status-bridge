@@ -78,6 +78,46 @@ features.
 - **Watch:** part of the .NET runtime release cadence.
 - **Bump procedure:** typically moves with the .NET SDK pin.
 
+### MQTTnet
+
+- **Currently pinned to:** `4.3.7.1207`.
+- **Pinned in:** `ClaudeStatusBridge.csproj` and
+  `tools/mqtt-link-smoke/MqttLinkSmoke.csproj` — **bump both in
+  lockstep**; the smoke harness compiles the production `MqttLink.cs`
+  against its own copy of the package.
+- **Watch:** <https://github.com/dotnet/MQTTnet/releases>.
+- **Risk:** medium. v5 is a breaking rewrite (namespace and client
+  factory changes); stay on 4.x until there's a reason to move, then
+  treat the migration as its own PR. `MqttLink.cs` touches the
+  surface most likely to shift: `MqttFactory`, TLS options
+  (`WithTlsOptions`), and `ApplicationMessageReceivedAsync` threading
+  (see the deadlock comment in `MqttLink.CloseIfOpen` — re-verify it
+  after any bump).
+- **Bump procedure:** bump both csproj pins, `dotnet build`, then run
+  `tools/mqtt-link-smoke/run.sh` (needs Docker) — it exercises
+  connect, TLS pinning, QoS-1 round trips, and the presence/boot_id
+  resync cycle against a real broker.
+
+### `eclipse-mosquitto` (broker image)
+
+- **Currently pinned to:** `2.0.22`.
+- **Pinned in:** `tools/broker/templates/docker-compose.yml` (tag
+  pin; also referenced by `tools/broker/smoke.sh` and
+  `tools/mqtt-link-smoke/run.sh` for client containers).
+- **Watch:** <https://github.com/eclipse-mosquitto/mosquitto/releases>
+  and <https://hub.docker.com/_/eclipse-mosquitto>.
+- **Risk:** low-medium. It's the internet-facing surface of the v1.5
+  remote link; security releases should be adopted promptly
+  (redeploying is `deploy.sh` + `docker compose up -d`, no data
+  migration — persistence volume carries over).
+- **Bump procedure:** edit the tag in the compose template **and** the
+  embedded copy in `RemoteSetup/BrokerBundle.cs` (the wizard's C# port
+  of gen.sh carries the same templates; `ClaudeStatusBridge gen-bundle`
+  emits a bundle to diff against gen.sh's). Redeploy one instance, run
+  `tools/broker/smoke.sh` against it (7 checks: TLS, auth, ACL
+  isolation, delivery both directions) — smoke.sh runs unchanged
+  against wizard-generated bundles too.
+
 ### GitHub Actions
 
 All actions in `.github/workflows/*.yml` should ideally be **pinned to

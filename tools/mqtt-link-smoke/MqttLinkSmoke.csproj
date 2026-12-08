@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Run on whatever runtime the dev box has (the bridge targets net10.0;
+         a machine with only a newer runtime should still run this harness). -->
+    <RollForward>LatestMajor</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Compile the transport layer straight from the bridge tree: the bridge is a
+         self-contained WinExe and can't be project-referenced. -->
+    <Compile Include="../../IDeviceLink.cs" />
+    <Compile Include="../../MqttLink.cs" />
+    <Compile Include="../../BridgeOptions.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Same pin as the bridge (MAINTENANCE.md "MQTTnet"). -->
+    <PackageReference Include="MQTTnet" Version="4.3.7.1207" />
+  </ItemGroup>
+</Project>

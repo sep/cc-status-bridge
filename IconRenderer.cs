@@ -46,8 +46,11 @@ internal static class IconRenderer
         using (var ctx = bmp.CreateDrawingContext())
         {
             // Slight inset so the icon doesn't kiss the edges of the
-            // tray cell on platforms that don't pad it.
-            ctx.FillRectangle(new SolidColorBrush(color), new Rect(2, 2, Size - 4, Size - 4));
+            // tray cell on platforms that don't pad it. The white ring
+            // under the fill keeps the square visible against dark
+            // menu bars / taskbars (every state color is mid-dark).
+            ctx.FillRectangle(Brushes.White, new Rect(2, 2, Size - 4, Size - 4));
+            ctx.FillRectangle(new SolidColorBrush(color), new Rect(4, 4, Size - 8, Size - 8));
         }
         var ms = new MemoryStream();
         bmp.Save(ms);

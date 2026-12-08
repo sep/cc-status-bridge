@@ -148,24 +148,27 @@ internal static class Installer
     }
 
     /// <summary>
-    /// Persist a chosen COM port into appsettings.json next to the binary.
-    /// No console output — used by both the interactive `find` subcommand
-    /// (via WriteComPortConfig) and the tray's "Connect device" submenu.
+    /// Persist a chosen COM port into the user's appsettings.json
+    /// (~/.llm-status-bridge/). No console output — used by both the
+    /// interactive `find` subcommand (via WriteComPortConfig) and the
+    /// settings window's Serial section.
     /// </summary>
     public static bool TryWriteComPortConfig(string comPort, out string configPath, out string error)
         => TryUpdateBridgeConfig(b => b["ComPort"] = comPort, out configPath, out error);
 
     /// <summary>
-    /// Read-modify-write of the "Bridge" object in appsettings.json next to
-    /// the binary. The management window persists its choices through this
-    /// (transport, SSH settings, auto-assign, split panels).
+    /// Read-modify-write of the "Bridge" object in the user's
+    /// appsettings.json (~/.llm-status-bridge/). The settings window
+    /// persists its choices through this (transport, SSH/MQTT settings,
+    /// auto-assign, split panels).
     /// </summary>
     public static bool TryUpdateBridgeConfig(Action<System.Text.Json.Nodes.JsonObject> mutate, out string configPath, out string error)
     {
-        var binaryDir = Path.GetDirectoryName(Environment.ProcessPath ?? "")
-                        ?? AppContext.BaseDirectory;
-        configPath = Path.Combine(binaryDir, "appsettings.json");
+        ConfigPaths.MigrateLegacyFile();
+        configPath = ConfigPaths.AppSettings;
         error = "";
+        try { Directory.CreateDirectory(ConfigPaths.Dir); }
+        catch (Exception ex) { error = ex.Message; return false; }
 
         System.Text.Json.Nodes.JsonObject root;
         if (File.Exists(configPath))

@@ -39,17 +39,20 @@ the platform's OpenSSH client headless with a local forward to it. Design
 and server setup: [`FIRMWARE.md`](FIRMWARE.md) §8 "Remote link over SSH";
 host-side routing and the management window: [`MANAGEMENT.md`](MANAGEMENT.md).
 
-Tray menu → **Manage display…**:
+Tray menu → **Settings…**:
 
-- *Display* tab — panel count, first id, per-panel split, the slot grid
-  and the session list; click a session then a slot to route it; "Auto-assign
-  new sessions" (default on) lights a new session up without any slash
-  command.
-- *Remote link* tab — with the device on USB: generate its key, copy the
-  `authorized_keys` line, send Wi-Fi + server settings, pin the host key,
-  read its status; then switch this bridge's transport to SSH.
+- *General* — transport selector; panel count, first id, per-panel
+  split, the slot grid and the session list; click a session then a
+  slot to route it; "Auto-assign new sessions" (default on) lights a
+  new session up without any slash command; run on login; logs.
+- *SSH* — with the device on USB: generate its key, copy the
+  `authorized_keys` line, send Wi-Fi + server settings, pin the host
+  key, read its status; plus this bridge's own SSH settings. Switch the
+  transport in *General* when the device is provisioned.
 
-Settings (`appsettings.json` `Bridge` section, or `CSB_BRIDGE__…` env vars):
+Settings (`~/.llm-status-bridge/appsettings.json` `Bridge` section — a
+legacy file next to the binary migrates there on first run — or
+`CSB_BRIDGE__…` env vars):
 
 ```json
 "Transport": "ssh",
@@ -72,6 +75,47 @@ ssh-keygen -t ed25519 -f ~/.ssh/claudepanel_bridge -N "" -C "claudepanel bridge"
 #   restrict,port-forwarding,permitopen="localhost:7777" ssh-ed25519 AAAA… claudepanel bridge
 ``` Harnesses: `tools/ssh-link-smoke` (the transport, against
 a device stand-in) and `tools/route-smoke` (the routing rules).
+
+## Remote display over MQTT (wire v1.5)
+
+When even a mutually-reachable SSH server doesn't exist, both sides can
+dial **out** to a TLS MQTT broker you run yourself. The device subscribes
+to its command topic; the bridge publishes there and reads replies on its
+own topic; per-credential broker ACLs stand in for SSH's channel
+isolation. Design: [`FIRMWARE.md`](FIRMWARE.md) §8 "Remote link over
+MQTT (v1.5)".
+
+**The easy path is in the app**: Settings → General → **Set up remote
+display…** walks the whole thing — pick where your broker will live
+(any Linux host you can ssh into: a cloud VM, a Raspberry Pi), the
+wizard generates certificates and credentials locally, deploys and
+starts the broker over your own ssh, provisions the display over USB,
+waits for it to appear on the broker, and switches the bridge over.
+About five minutes, no terminal.
+
+The same machinery is scriptable in
+[`tools/broker/`](tools/broker/): `gen.sh` mints a per-person instance
+bundle (own CA, server cert, per-client passwords, ACLs) plus a
+ready-to-send device provision file and a bridge `appsettings.json`
+fragment; `deploy.sh` pushes it to any Docker host (a $6/mo droplet is
+plenty); `smoke.sh` proves TLS, auth, and ACL isolation from the
+outside. See that directory's README for the walkthrough.
+
+Settings:
+
+```json
+"Transport": "mqtt",
+"Mqtt": { "Host": "broker.example.net", "Port": 8883,
+          "Username": "bridge-laptop", "PasswordFile": "~/.config/csb/mqtt.pass",
+          "CaFile": "~/.config/csb/broker-ca.crt", "DeviceId": "panel-office" }
+```
+
+`Username` doubles as the MQTT client id and the reply-topic suffix —
+it must match what `gen.sh` minted. `Password` inline also works;
+`PasswordFile` wins when both are set. Settings → *MQTT* can send the
+generated provision file to a USB-connected device and shows
+`mqtt_status`. Harness: `tools/mqtt-link-smoke` (MqttLink against a
+device stand-in, through a real dockerized broker).
 
 ## Wire-protocol spec
 

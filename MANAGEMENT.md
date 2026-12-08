@@ -82,10 +82,24 @@ remote link. v1.5 candidate: a per-slot channel tag so the window can say
 
 ## The window
 
-One window, two tabs, opened from the tray menu ("Manage display…").
-Avalonia, like `ConnectDeviceWindow` and `LogsWindow`.
+One window (`SettingsWindow`), opened from the tray menu ("Settings…"),
+laid out GitHub-settings style: a section list on the left — **General,
+Serial, SSH, MQTT** — the selected section's controls on the right, and
+a one-line status footer. Avalonia, like `ConnectDeviceWindow` and
+`LogsWindow`. The tray menu itself stays minimal: status, **Release
+display / Connect display** (shown only on the serial transport — it
+releases the USB port for flashers; the remote links hold no local
+resource worth releasing), Settings…, Quit.
 
-### Display tab
+### General section
+
+Transport selector (serial / ssh / mqtt — switching persists and
+restarts the link) with the **Set up remote display…** wizard beside it
+(`RemoteSetupWizard`: provider checklist → ssh + broker details →
+preflight over ssh → generate/deploy/verify the broker bundle
+(`RemoteSetup/`) → USB provision → presence wait → switch to mqtt),
+everything below under "Display", plus "Run on login" and "Show logs"
+under "Application".
 
 - **Layout editor** — panel count (1–4), panel size (64×32 default),
   first id, and a **split** toggle per panel. Split is purely a UI
@@ -110,14 +124,26 @@ Avalonia, like `ConnectDeviceWindow` and `LogsWindow`.
   and the session shows as "waiting" in the list.
 - **Identify** button — sends `identify` (unchanged).
 
-### Remote link tab
+### Serial section
+
+Port scan on demand (no background scanner any more): probe results in
+a list, "Connect selected" switches the bridge's port and persists it.
+
+### SSH section
 
 The provisioning flow from FIRMWARE.md §8 v1.4: USB connection required;
 `keygen` → copyable `authorized_keys` line → Wi-Fi + server fields →
 `provision` → fingerprint from `hostkey_seen` with a **Pin** button →
-`tunnel_status` readout. A **Transport** selector (Serial / SSH) with the
-SSH fields the bridge itself needs (`host`, `port`, `user`,
-`listen_port`, local port).
+`tunnel_status` readout. Below it, the SSH fields the bridge itself
+needs (`host`, `port`, `user`, `listen_port`, local port) with a
+"Save & restart link" button.
+
+### MQTT section
+
+v1.5: send a `tools/broker` `device-<id>.ndjson` provision file over
+USB, read `mqtt_status`, and the bridge's own broker settings (host,
+port, username, password, CA file, device id) with the same
+"Save & restart link".
 
 ### Logs
 

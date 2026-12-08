@@ -427,7 +427,7 @@ layout.
 
 ---
 
-## 8. Bidirectional protocol extension (v1.3, v1.4)
+## 8. Bidirectional protocol extension (v1.3 – v1.5)
 
 The v1.0 contract (§3) was unidirectional host→device. v1.1 added
 PING/PONG and RESYNC for liveness observability. v1.2 added runtime
@@ -437,7 +437,11 @@ command for transient cross-session UX overlays. v1.4 adds the **remote
 link**: the device can hold an SSH session to a server of the user's
 choosing and accept bridges through it, and the bridge provisions that
 link over USB (`provision`, `keygen`, `pin_hostkey`, `tunnel_status`).
-See "Remote link over SSH (v1.4)" at the end of this section.
+See "Remote link over SSH (v1.4)" at the end of this section. v1.5 adds
+a second remote transport, **MQTT**: device and bridges all dial out to
+a broker the user controls, so neither side needs a network path to the
+other (`provision` gains an `"mqtt"` object; new `mqtt_status`). See
+"Remote link over MQTT (v1.5)".
 
 All of this is **additive** — a v1.0 firmware that ignores unknown
 fields remains functional, it just won't answer pings, can't be
@@ -458,14 +462,17 @@ On every incoming line, parse JSON then dispatch by `type`:
 | `"configure"`       | Apply new panel layout at runtime, ack with `configured`. |
 | `"hint"`            | Render a transient overlay on the named client slot       |
 |                     | (see "Hints" below). v1.3.                                |
-| `"provision"`       | Store Wi-Fi / SSH settings for the remote link, ack with  |
-|                     | `provisioned`. **USB only.** v1.4.                        |
+| `"provision"`       | Store Wi-Fi / SSH / MQTT settings for the remote link,    |
+|                     | ack with `provisioned`. **USB only.** v1.4; `"mqtt"`      |
+|                     | object v1.5.                                              |
 | `"keygen"`          | Ensure the device has an SSH identity (create on first    |
 |                     | call), reply with `pubkey`. **USB only.** v1.4.           |
 | `"pin_hostkey"`     | Record (or clear) the server host-key fingerprint the     |
 |                     | device must see, ack with `provisioned`. **USB only.** v1.4. |
 | `"tunnel_status"`   | Report Wi-Fi + SSH link state, reply with `tunnel_status`.|
 |                     | Any transport. v1.4.                                      |
+| `"mqtt_status"`     | Report Wi-Fi + MQTT link state, reply with `mqtt_status`. |
+|                     | Any transport. v1.5.                                      |
 | *(missing)*         | Legacy fallback: if a `state` field is present, treat as  |
 |                     | a v1 state update targeting the default client. Otherwise |
 |                     | ignore the line.                                          |
@@ -697,7 +704,7 @@ these differences:
   ignored. Rationale: these carry the Wi-Fi PSK and decide which server
   the device trusts; physical access is the credential for changing them.
 - Unsolicited device→host events (`hostkey_seen`, spontaneous `state`)
-  are written to USB only. (Broadcasting to channels is a v1.5 candidate.)
+  are written to USB only. (Broadcasting to channels is a future candidate.)
 - The device sends nothing on an SSH channel except replies.
 
 Only the device ever requests the remote forward. Bridges are clients of
@@ -887,7 +894,7 @@ absence.
 - **Several bridges, one device**: supported by construction (one channel
   each). Slot assignment is still per bridge via its own `routes.json`;
   two bridges claiming the same slot is a known v1.4 gap (the firmware
-  cannot yet report it — v1.5 candidate: a device-originated `hint` when
+  cannot yet report it — future candidate: a device-originated `hint` when
   two channels drive one slot).
 
 #### Server requirements
@@ -935,6 +942,218 @@ echo '{"type":"tunnel_status"}'                                                 
 ssh -N -L 7777:localhost:7777 claudepanel@vm &
 printf '{"type":"ping","seq":1}\n' | nc -q 2 localhost 7777
 # Expect: a pong, with "tunnel":{"wifi":"up","ssh":"listening","clients":1}
+```
+
+### Remote link over MQTT (v1.5)
+
+#### Why and what
+
+The SSH link (v1.4) still needs an SSH account both sides can reach and
+a device-side SSH stack. v1.5 adds the simpler shape for the same
+network problem: an MQTT broker the user controls, mutually reachable
+from both networks. Device and bridges all dial **out** to it over TLS;
+nobody needs a path to anybody. The broker's ACL is the display's ACL.
+
+```
+ bridge A ──mqtts──▶ ┐
+                     │ broker  csb/<device>/h2d/<bridge>  ──▶ device (subscribed
+ bridge B ──mqtts──▶ ┘         csb/<device>/d2h/<bridge>  ◀──   to h2d/+, mqtts)
+```
+
+**Topic scheme.** One namespace per device, one sub-topic pair per
+bridge — the suffix plays the role of an SSH channel:
+
+| Topic | Direction | Payload |
+|---|---|---|
+| `csb/<device>/h2d/<bridge>` | bridge → device | One wire-protocol JSON line per message (no trailing newline needed; the device tolerates one). |
+| `csb/<device>/d2h/<bridge>` | device → bridge | Replies to lines that arrived on the matching `h2d/<bridge>`, same shapes as USB/SSH. |
+| `csb/<device>/presence` | device → all | Retained. `{"type":"presence","online":true,"boot_id":"<8 hex>","uptime_ms":…}` published on every (re)connect; the broker-held last-will is `{"type":"presence","online":false}` (retained), so bridges see an ungraceful death without pinging. `boot_id` is random per boot. |
+
+`<device>` is a provisioned slug (1–32 of `a-z 0-9 -`). `<bridge>` MUST
+be the bridge's MQTT username: that makes "reply to the channel the
+request came from" enforceable in the broker's ACL, not just a
+convention. All h2d/d2h traffic is QoS 1, not retained.
+
+**Transport equivalence.** A payload arriving on `h2d/<bridge>` is
+parsed and dispatched exactly like a line from USB or an SSH channel,
+with the same carve-outs as SSH: replies go to `d2h/<that bridge>`
+only; `provision`, `keygen` and `pin_hostkey` are refused with
+`{"type":"provisioned","ok":false,"error":"usb_only"}`; unsolicited
+events other than `presence` go to USB only. The device tracks up to 4
+distinct bridge suffixes at a time (an LRU of reply targets, aged out
+after 10 minutes of silence — purely bookkeeping; a fifth bridge's
+lines are still processed, it just evicts the stalest entry).
+
+#### Persistent state (device side)
+
+Alongside the v1.4 keys in NVS namespace `tunnel`:
+
+| Key | Set by | Notes |
+|---|---|---|
+| `mq_host`, `mq_port` | `provision.mqtt` | Broker address; port defaults to 8883. |
+| `mq_user`, `mq_pass` | `provision.mqtt` | Per-device credentials. The password is never echoed back. |
+| `mq_dev` | `provision.mqtt` | The device's topic slug `<device>`. |
+| `mq_ca` | `provision.mqtt` | PEM of the private CA that signed the broker's server certificate. The device verifies the broker against exactly this CA (no public bundle). |
+| `mq_en` | `provision.mqtt` | Default false. The MQTT link runs only when enabled **and** host, user, pass, device and CA are all present. |
+
+Wi-Fi settings (`wifi_ssid`, `wifi_psk`) are shared with the SSH link;
+the station is up whenever **either** link is enabled and Wi-Fi is
+provisioned. Both links may run at once (distinct ingresses, like USB +
+SSH today).
+
+#### Host → device messages (v1.5)
+
+**PROVISION (extended).** `provision` gains an optional `"mqtt"` object
+with the same merge semantics as `"wifi"` / `"ssh"`: omitted fields are
+left unchanged, any present-but-invalid field rejects the whole message.
+
+```json
+{"type":"provision",
+ "wifi":{"ssid":"PanelNet","psk":"…"},
+ "mqtt":{"host":"203.0.113.7","port":8883,"user":"dev-panel1","pass":"…",
+         "device":"panel1","ca":"-----BEGIN CERTIFICATE-----\n…\n-----END CERTIFICATE-----\n",
+         "enabled":true}}
+```
+
+Validation: `host` 1–253 bytes; `port` 1–65535; `user` 1–64 bytes;
+`pass` 1–128 bytes; `device` 1–32 bytes of `a-z 0-9 -`; `ca` a PEM
+certificate of at most 2048 bytes (must contain `BEGIN CERTIFICATE`);
+`enabled` boolean (inside the `mqtt` object — the top-level `enabled`
+still means the SSH link). Error reasons: `bad_mqtt_host`,
+`bad_mqtt_port`, `bad_mqtt_user`, `bad_mqtt_pass`, `bad_mqtt_device`,
+`bad_mqtt_ca`, `bad_mqtt_enabled`. A provision line carrying a CA runs
+~1.5 KB; the USB ingress accepts lines up to 4096 bytes (v1.5 — the
+SSH/MQTT ingresses keep the 512-byte line cap, which provisioning
+never crosses because it is USB-only).
+
+Effect: written to NVS, then applied immediately — the MQTT client
+restarts (or stops) with the new settings, and Wi-Fi joins if it wasn't
+up and either link now wants it.
+
+**MQTT_STATUS** — query. No fields; answered on any transport.
+
+```json
+{"type":"mqtt_status"}
+```
+
+#### Device → host messages (v1.5)
+
+**PROVISIONED (extended).** The `ok:true` ack gains an `"mqtt"` summary
+when MQTT settings exist (password never included):
+
+```json
+"mqtt":{"host":"203.0.113.7","port":8883,"user":"dev-panel1",
+        "device":"panel1","has_ca":true,"enabled":true}
+```
+
+**MQTT_STATUS** — reply to `mqtt_status`.
+
+```json
+{"type":"mqtt_status",
+ "enabled":true,"provisioned":true,
+ "wifi":{"state":"up","ssid":"PanelNet","ip":"10.0.0.31","rssi":-58,
+         "mac":"1c:db:d4:93:d2:58"},
+ "mqtt":{"state":"connected","host":"203.0.113.7","port":8883,
+         "user":"dev-panel1","device":"panel1","has_ca":true,
+         "clients":1,"last_error":null},
+ "uptime_ms":123456}
+```
+
+`mqtt.state` ∈ `off` (disabled or not compiled in) · `waiting_wifi` ·
+`connecting` (TCP/TLS/CONNECT in progress, or backing off between
+attempts) · `connected` (subscribed, presence published) · `down`
+(dropped or refused; `last_error` says why — a TLS verification
+failure against the stored CA lands here). `clients` is the count of
+live bridge suffixes (see LRU above).
+
+**PONG (extended).** Alongside the v1.4 `tunnel` fragment, `pong` gains:
+
+```json
+"mqtt":{"state":"connected","clients":1}
+```
+
+Absent on firmware without the MQTT link; bridges MUST tolerate its
+absence.
+
+#### Bridge behaviour (v1.5)
+
+- **Transport selection**: `Bridge.Transport` gains `mqtt`
+  (`serial` | `ssh` | `mqtt`). Settings under `Bridge.Mqtt`: `Host`,
+  `Port` (8883), `Username`, `Password` (or `PasswordFile`, which wins
+  when both are set), `CaFile` (PEM path of the instance CA),
+  `DeviceId`. The MQTT client id is the username; the broker enforces
+  one live session per username, which is one per bridge by
+  construction.
+- The bridge validates the broker's certificate **only** against
+  `CaFile` (private CA; the OS trust store is not consulted) and
+  requires a hostname/IP match against the certificate's SANs.
+- Publish wire lines to `csb/<DeviceId>/h2d/<Username>`, subscribe to
+  `csb/<DeviceId>/d2h/<Username>` and `csb/<DeviceId>/presence`, all
+  QoS 1. "Link open" means "connected to the broker" — a dark device
+  shows up as missed pongs and a retained offline presence, not as a
+  closed link.
+- On a presence message whose `boot_id` differs from the last one seen
+  while the link is open, the bridge closes and reopens the link so the
+  normal reconnect path re-sends `configure` (on mismatch) and re-emits
+  every session snapshot — a rebooted or power-cycled device catches up
+  within one poll interval.
+- Reconnects use the same backoff discipline as the SSH transport
+  (rate-limited by the monitor's poll; the link's own retry is capped
+  at once per 2 s).
+
+#### Broker requirements
+
+Any MQTT 3.1.1+ broker with TLS, per-user passwords and per-topic ACLs
+works. The reference deployment is Mosquitto 2.x in Docker, generated
+per instance by [`tools/broker`](tools/broker/README.md) — a private
+CA, an EC P-256 server certificate, per-identity credentials and this
+ACL shape (no pattern rules; every grant explicit):
+
+```
+user dev-<device>
+topic read  csb/<device>/h2d/+
+topic write csb/<device>/d2h/+
+topic write csb/<device>/presence
+
+user <bridge username>
+topic write csb/<device>/h2d/<bridge username>
+topic read  csb/<device>/d2h/<bridge username>
+topic read  csb/<device>/presence
+```
+
+`allow_anonymous false`, TLS 1.2+, and the server certificate pinned to
+the instance CA on every client. A compromised bridge credential can
+drive the display and read replies addressed to that bridge — nothing
+else; a compromised device credential can impersonate only its own
+device.
+
+#### Security notes
+
+- MQTT credentials, the CA and the Wi-Fi PSK cross only the USB cable
+  (`provision` stays USB-only). The device never echoes `pass` or `psk`.
+- The CA in NVS plays the role the SSH host-key pin plays in v1.4:
+  provisioning it **is** the trust decision, so there is no
+  trust-on-first-use window and no equivalent of `hostkey_seen`.
+- State payloads cross the broker in clear (inside TLS). Keep session
+  labels and cwd-derived strings non-sensitive, or keep the broker
+  private to the instance — the reference deployment does both.
+
+#### Test recipe
+
+```bash
+# Provision over USB (led-panel repo: tools/usb_send.py — the generator
+# in tools/broker emits this line as device-<id>.ndjson):
+python tools/usb_send.py /dev/cu.usbmodem101 "$(cat device-panel1.ndjson)" --wait 10
+# Expect: {"type":"provisioned","ok":true,…,"mqtt":{…,"enabled":true}}
+python tools/usb_send.py /dev/cu.usbmodem101 '{"type":"mqtt_status"}'
+# Expect: …"mqtt":{"state":"connected",…}
+
+# From a laptop with the instance bundle (any MQTT client; mosquitto shown):
+mosquitto_sub --cafile ca.crt -h 203.0.113.7 -p 8883 -u br-laptop -P '<pass>' \
+              -t 'csb/panel1/d2h/br-laptop' -t 'csb/panel1/presence' -v &
+mosquitto_pub --cafile ca.crt -h 203.0.113.7 -p 8883 -u br-laptop -P '<pass>' \
+              -t 'csb/panel1/h2d/br-laptop' -m '{"type":"ping","seq":1}'
+# Expect: a pong on d2h/br-laptop, with "mqtt":{"state":"connected","clients":1}
 ```
 
 ---

@@ -1,0 +1,16 @@
+# claude-status instance broker (tools/broker/gen.sh). The bundle directory
+# this file sits in is mounted read-only; entrypoint.sh prepares a runtime
+# config inside the container. Image pin: see MAINTENANCE.md "Mosquitto".
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0.22
+    restart: unless-stopped
+    ports:
+      - "@PORT@:@PORT@"
+    volumes:
+      - .:/bundle:ro
+      - mosquitto-data:/mosquitto/data
+    entrypoint: ["/bin/sh", "/bundle/entrypoint.sh"]
+
+volumes:
+  mosquitto-data:

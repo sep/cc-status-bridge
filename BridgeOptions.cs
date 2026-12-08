@@ -21,14 +21,31 @@ public sealed class SshOptions
     public string ExtraArgs  { get; set; } = "";
 }
 
+public sealed class MqttOptions
+{
+    public string Host     { get; set; } = "";
+    public int    Port     { get; set; } = 8883;
+    /// <summary>Also the MQTT client id and the h2d/d2h topic suffix (FIRMWARE.md §8 v1.5).</summary>
+    public string Username { get; set; } = "";
+    public string Password { get; set; } = "";
+    /// <summary>Optional file holding the password; wins over Password when set. "~" is expanded.</summary>
+    public string PasswordFile { get; set; } = "";
+    /// <summary>PEM of the instance CA the broker's certificate must chain to. "~" is expanded.</summary>
+    public string CaFile   { get; set; } = "";
+    /// <summary>The display's topic slug: csb/&lt;DeviceId&gt;/… (its provisioned mqtt.device).</summary>
+    public string DeviceId { get; set; } = "";
+}
+
 public sealed class BridgeOptions
 {
     /// <summary>
-    /// "serial" (USB-Serial-JTAG; the default) or "ssh" (wire v1.4 remote
-    /// link through <see cref="Ssh"/>). Selects the <see cref="IDeviceLink"/>.
+    /// "serial" (USB-Serial-JTAG; the default), "ssh" (wire v1.4 remote
+    /// link through <see cref="Ssh"/>) or "mqtt" (wire v1.5 broker link
+    /// through <see cref="Mqtt"/>). Selects the <see cref="IDeviceLink"/>.
     /// </summary>
     public string Transport { get; set; } = "serial";
     public SshOptions Ssh { get; set; } = new();
+    public MqttOptions Mqtt { get; set; } = new();
 
     /// <summary>
     /// MANAGEMENT.md: when a session appears with no route, bind it to the
@@ -42,7 +59,8 @@ public sealed class BridgeOptions
     /// whichever slots receive state.
     /// </summary>
     public int[] SplitPanels { get; set; } = Array.Empty<int>();
-    public bool UsesSsh => string.Equals(Transport, "ssh", StringComparison.OrdinalIgnoreCase);
+    public bool UsesSsh  => string.Equals(Transport, "ssh",  StringComparison.OrdinalIgnoreCase);
+    public bool UsesMqtt => string.Equals(Transport, "mqtt", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Optional explicit override for the state directory. When set, the
